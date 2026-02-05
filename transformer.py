@@ -34,26 +34,29 @@ class Attention(nn.Module):
         queries = self.q_projection(x) # B x seq_len x embed_dim
         values  = self.v_projeciton(x) # B x seq_len x embed_dim
 
+        H = self.num_heads
+        Dh = self.head_dim
+
         """
         Now you have to split the projected keys, queries, and values to multiple heads.
         """
         # First split the embed_dim to num_heads x head_dim
-        keys = ...
+        keys = keys.view(batch_size, seq_length, H, Dh)
         # Secondly merge the batch_size with the num_heads
-        keys = ...
+        keys = keys.permute(0, 2, 1, 3).contiguous().view(batch_size * H, seq_length, Dh)
         
         # HINT repeat the same process for queries and values
-        queries = ...
-        queries = ...
+        queries = queries.view(batch_size, seq_length, H, Dh)
+        queries = queries.permute(0, 2, 1, 3).contiguous().view(batch_size * H, seq_length, Dh)
 
-        values = ...
-        values = ...
+        values = values.view(batch_size, seq_length, H, Dh)
+        values = values.permute(0, 2, 1, 3).contiguous().view(batch_size * H, seq_length, Dh)
 
         # Compute attetion logits
-        attention_logits = ... # multiply queries and keys
+        attention_logits = torch.bmm(queries,keys.transpose(1, 2))
         attention_logits = attention_logits * self.scale
-        attention = ... # softmax on attention
-        out = ... # multiply attention with values
+        attention = torch.softmax(attention_logits, dim=-1)
+        out = torch.bmm(attention, values)
 
         # Rearragne output
         # from (batch_size x num_head) x seq_length x head_dim to batch_size x seq_length x embed_dim
@@ -102,11 +105,13 @@ class PositionalEncoding(nn.Module):
         # get half of the embedding indices
         div_term = torch.arange(0., embed_dim, 2)
         # miltiply each position with -(math.log(10000.0) / embed_dim)
-        div_term = ...
+        div_term = div_term * (-math.log(10000.0) / embed_dim)
         # compute the exp of div_term
-        div_term = ...
-        pe[:, ...] = ... # HINT use torch.sin to assign to the even-positions the position * div_term
-        pe[:, ...] = ... # HINT use torch.cos to assign to the odd-positions the position * div_term
+        div_term = torch.exp(div_term)
+        # apply sin to even indices
+        pe[:, 0::2] = torch.sin(position * div_term)
+        # apply cos to odd indices
+        pe[:, 1::2] = torch.cos(position * div_term)
 
         pe = pe.unsqueeze(0)
         self.register_buffer('pe', pe)
@@ -145,7 +150,7 @@ class TransformerClassifier(nn.Module):
 
         # Initialize cls token parameter
         if self.pool == 'cls':
-            #self.cls_token = ... # Institate an nn.Parameter with size: 1,1,embed_dim
+            self.cls_token = nn.Parameter(torch.zeros(1, 1, embed_dim))
             max_seq_len +=1
         
         if self.pos_enc == 'fixed':
@@ -170,8 +175,9 @@ class TransformerClassifier(nn.Module):
         # Include cls token in the input sequence
         ####################### insert code here #######################
         if self.pool == 'cls':
-            # HINT: repeat the cls token of the batch dimension
-            pass
+            cls = self.cls_token.expand(batch_size, -1, -1)
+            tokens = torch.cat([cls, tokens], dim=1)
+    
         ################################################################
 
         x = self.positional_encoding(tokens)
@@ -186,8 +192,8 @@ class TransformerClassifier(nn.Module):
         # Get cls token
         ####################### insert code here #######################
         elif self.pool == 'cls':
-            # HINT: get the first output token of the transfomer.
-            pass
+            x = x[:, 0]   # first token is CLS, shape [B, D]
+
         ################################################################
 
         return self.classifier(x)
